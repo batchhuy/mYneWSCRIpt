@@ -1,0 +1,344 @@
+-- SERVICES
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local UIS = game:GetService("UserInputService")
+
+local player = Players.LocalPlayer
+
+-- SCREEN GUI
+local gui = Instance.new("ScreenGui")
+gui.Name = "DarkGui"
+gui.Parent = player:WaitForChild("PlayerGui")
+gui.ResetOnSpawn = false
+
+-- MAIN FRAME
+local frame = Instance.new("Frame")
+frame.Size = UDim2.fromOffset(300, 600)
+frame.Position = UDim2.fromScale(0.5, 0.5)
+frame.AnchorPoint = Vector2.new(0.5, 0.5)
+frame.BackgroundColor3 = Color3.fromRGB(40, 40, 40)
+frame.BorderSizePixel = 0
+frame.Parent = gui
+
+local stroke = Instance.new("UIStroke", frame)
+stroke.Color = Color3.new(0,0,0)
+stroke.Thickness = 2
+
+-- DRAGGING
+local dragging = false
+local dragStart, startPos
+frame.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 then
+		dragging = true
+		dragStart = input.Position
+		startPos = frame.Position
+		input.Changed:Connect(function()
+			if input.UserInputState == Enum.UserInputState.End then dragging = false end
+		end)
+	end
+end)
+UIS.InputChanged:Connect(function(input)
+	if dragging and input.UserInputType == Enum.UserInputType.MouseMovement then
+		local delta = input.Position - dragStart
+		frame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X,
+									startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+	end
+end)
+
+-- PADDING & WIDTH
+local padding = 10
+local innerWidth = frame.Size.X.Offset - padding*3
+local halfWidth = innerWidth / 2
+local y = padding
+
+-- CHARACTER REFS
+local function getCharacterRefs()
+	local char = player.Character
+	if not char then return nil end
+	local hum = char:FindFirstChild("Humanoid")
+	local root = char:FindFirstChild("HumanoidRootPart")
+	if hum and root then return char, hum, root end
+	return nil
+end
+
+local character, humanoid, root = getCharacterRefs()
+player.CharacterAdded:Connect(function(char)
+	character = char
+	humanoid = char:WaitForChild("Humanoid")
+	root = char:WaitForChild("HumanoidRootPart")
+end)
+
+-- INPUT TRACKING
+local keysDown = {W=false, A=false, S=false, D=false, Space=false, LeftShift=false}
+UIS.InputBegan:Connect(function(input, processed)
+	if processed then return end
+	if keysDown[input.KeyCode.Name] ~= nil then keysDown[input.KeyCode.Name] = true end
+end)
+UIS.InputEnded:Connect(function(input)
+	if keysDown[input.KeyCode.Name] ~= nil then keysDown[input.KeyCode.Name] = false end
+end)
+
+-- VARIABLES
+local flyEnabled, flySpeed = false, 16
+local bv
+local hiddenfling = false
+local flingThread
+local noclipOn = false
+
+-- FLY BUTTON
+local flyBtn = Instance.new("TextButton")
+flyBtn.Size = UDim2.fromOffset(halfWidth, 40)
+flyBtn.Position = UDim2.fromOffset(padding, y)
+flyBtn.BackgroundColor3 = Color3.fromRGB(255,0,0)
+flyBtn.TextColor3 = Color3.new(1,1,1)
+flyBtn.Text = "Fly OFF"
+flyBtn.Parent = frame
+
+-- FLY SPEED BOX
+local flySpeedBox = Instance.new("TextBox")
+flySpeedBox.Size = UDim2.fromOffset(halfWidth, 40)
+flySpeedBox.Position = UDim2.fromOffset(halfWidth + padding*2, y)
+flySpeedBox.BackgroundColor3 = Color3.fromRGB(60,60,60)
+flySpeedBox.TextColor3 = Color3.new(1,1,1)
+flySpeedBox.PlaceholderText = "Fly Speed"
+flySpeedBox.ClearTextOnFocus = true
+flySpeedBox.Text = ""
+flySpeedBox.Parent = frame
+
+flySpeedBox.FocusLost:Connect(function()
+	local num = tonumber(flySpeedBox.Text)
+	if num and num > 0 then
+		flySpeed = num
+		flySpeedBox.PlaceholderText = tostring(num)
+		flySpeedBox.Text = ""
+	end
+end)
+
+flyBtn.MouseButton1Click:Connect(function()
+	flyEnabled = not flyEnabled
+	if flyEnabled then
+		flyBtn.Text = "Fly ON"
+		flyBtn.BackgroundColor3 = Color3.fromRGB(0,255,0)
+		if humanoid and root then
+			humanoid.PlatformStand = true
+			if not bv then
+				bv = Instance.new("BodyVelocity")
+				bv.MaxForce = Vector3.new(1e5,1e5,1e5)
+				bv.Velocity = Vector3.new(0,0,0)
+				bv.Parent = root
+			end
+		end
+	else
+		flyBtn.Text = "Fly OFF"
+		flyBtn.BackgroundColor3 = Color3.fromRGB(255,0,0)
+		if humanoid then humanoid.PlatformStand = false end
+		if bv then bv:Destroy() bv=nil end
+	end
+end)
+
+y += 50
+
+-- WALK SPEED BOX
+local walkSpeedBox = Instance.new("TextBox")
+walkSpeedBox.Size = UDim2.fromOffset(frame.Size.X.Offset - padding*2, 40)
+walkSpeedBox.Position = UDim2.fromOffset(padding, y)
+walkSpeedBox.BackgroundColor3 = Color3.fromRGB(60,60,60)
+walkSpeedBox.TextColor3 = Color3.new(1,1,1)
+walkSpeedBox.PlaceholderText = "Walk Speed"
+walkSpeedBox.ClearTextOnFocus = true
+walkSpeedBox.Text = ""
+walkSpeedBox.Parent = frame
+
+walkSpeedBox.FocusLost:Connect(function()
+	local num = tonumber(walkSpeedBox.Text)
+	if num and num > 0 and humanoid then
+		humanoid.WalkSpeed = num
+		walkSpeedBox.PlaceholderText = tostring(num)
+		walkSpeedBox.Text = ""
+	end
+end)
+
+y += 50
+
+-- FLING BUTTON
+local flingBtn = Instance.new("TextButton")
+flingBtn.Size = UDim2.fromOffset(frame.Size.X.Offset - padding*2, 40)
+flingBtn.Position = UDim2.fromOffset(padding, y)
+flingBtn.BackgroundColor3 = Color3.fromRGB(255,0,0)
+flingBtn.TextColor3 = Color3.new(1,1,1)
+flingBtn.Text = "Fling OFF"
+flingBtn.Parent = frame
+
+if not ReplicatedStorage:FindFirstChild("juisdfj0i32i0eidsuf0iok") then
+	local detection = Instance.new("Decal")
+	detection.Name = "juisdfj0i32i0eidsuf0iok"
+	detection.Parent = ReplicatedStorage
+end
+
+local function fling()
+	local lp = player
+	local movel = 0.1
+	while hiddenfling do
+		RunService.Heartbeat:Wait()
+		local c = lp.Character
+		local hrp = c and c:FindFirstChild("HumanoidRootPart")
+		if hrp then
+			local vel = hrp.Velocity
+			hrp.Velocity = vel * 10000 + Vector3.new(0,10000,0)
+			RunService.RenderStepped:Wait()
+			hrp.Velocity = vel
+			RunService.Stepped:Wait()
+			hrp.Velocity = vel + Vector3.new(0,movel,0)
+			movel = -movel
+		end
+	end
+end
+
+flingBtn.MouseButton1Click:Connect(function()
+	hiddenfling = not hiddenfling
+	flingBtn.Text = hiddenfling and "Fling ON" or "Fling OFF"
+	flingBtn.BackgroundColor3 = hiddenfling and Color3.fromRGB(0,255,0) or Color3.fromRGB(255,0,0)
+	if hiddenfling then
+		flingThread = coroutine.create(fling)
+		coroutine.resume(flingThread)
+	end
+end)
+
+y += 50
+
+-- TELEPORT UI
+local teleportLabel = Instance.new("TextLabel")
+teleportLabel.Size = UDim2.fromOffset(frame.Size.X.Offset - padding*2, 20)
+teleportLabel.Position = UDim2.fromOffset(padding, y)
+teleportLabel.BackgroundTransparency = 1
+teleportLabel.TextColor3 = Color3.new(1,1,1)
+teleportLabel.Text = "Teleport to Player:"
+teleportLabel.TextXAlignment = Enum.TextXAlignment.Left
+teleportLabel.Parent = frame
+
+y += 20
+
+local teleportBox = Instance.new("TextBox")
+teleportBox.Size = UDim2.fromOffset(frame.Size.X.Offset - padding*2, 40)
+teleportBox.Position = UDim2.fromOffset(padding, y)
+teleportBox.BackgroundColor3 = Color3.fromRGB(60,60,60)
+teleportBox.TextColor3 = Color3.new(1,1,1)
+teleportBox.PlaceholderText = "Type player name"
+teleportBox.ClearTextOnFocus = true
+teleportBox.Text = ""
+teleportBox.Parent = frame
+
+local dropdownFrame = Instance.new("Frame")
+dropdownFrame.Size = UDim2.fromOffset(frame.Size.X.Offset - padding*2, 100)
+dropdownFrame.Position = UDim2.fromOffset(padding, y + 50)
+dropdownFrame.BackgroundColor3 = Color3.fromRGB(50,50,50)
+dropdownFrame.Visible = false
+dropdownFrame.Parent = frame
+
+local scroll = Instance.new("ScrollingFrame")
+scroll.Size = UDim2.fromScale(1,1)
+scroll.CanvasSize = UDim2.new(0,0,0,0)
+scroll.ScrollBarThickness = 8
+scroll.BackgroundTransparency = 1
+scroll.Parent = dropdownFrame
+
+local UIListLayout = Instance.new("UIListLayout")
+UIListLayout.SortOrder = Enum.SortOrder.LayoutOrder
+UIListLayout.Parent = scroll
+
+teleportBox.Focused:Connect(function()
+	dropdownFrame.Visible = true
+end)
+
+local function updateDropdown()
+	for _, child in pairs(scroll:GetChildren()) do
+		if child:IsA("TextButton") then child:Destroy() end
+	end
+	local yPos = 0
+	for _, plr in pairs(Players:GetPlayers()) do
+		if plr ~= player then
+			local btn = Instance.new("TextButton")
+			btn.Size = UDim2.fromOffset(scroll.AbsoluteSize.X, 30)
+			btn.Position = UDim2.fromOffset(0,yPos)
+			btn.Text = plr.Name
+			btn.BackgroundColor3 = Color3.fromRGB(70,70,70)
+			btn.TextColor3 = Color3.new(1,1,1)
+			btn.Parent = scroll
+			btn.MouseButton1Click:Connect(function()
+				teleportBox.Text = plr.Name
+				dropdownFrame.Visible = false
+			end)
+			yPos += 30
+		end
+	end
+	scroll.CanvasSize = UDim2.new(0,0,0, yPos)
+end
+Players.PlayerAdded:Connect(updateDropdown)
+Players.PlayerRemoving:Connect(updateDropdown)
+updateDropdown()
+
+y += 100
+
+local teleportBtn = Instance.new("TextButton")
+teleportBtn.Size = UDim2.fromOffset(frame.Size.X.Offset - padding*2, 40)
+teleportBtn.Position = UDim2.fromOffset(padding, y)
+teleportBtn.BackgroundColor3 = Color3.fromRGB(0,150,255)
+teleportBtn.TextColor3 = Color3.new(1,1,1)
+teleportBtn.Text = "Teleport"
+teleportBtn.Parent = frame
+
+teleportBtn.MouseButton1Click:Connect(function()
+	local targetName = teleportBox.Text
+	if targetName == "" then return end
+	local targetPlayer = Players:FindFirstChild(targetName)
+	if targetPlayer and targetPlayer.Character and targetPlayer.Character:FindFirstChild("HumanoidRootPart") and root then
+		root.CFrame = targetPlayer.Character.HumanoidRootPart.CFrame + Vector3.new(0,3,0)
+	end
+end)
+
+y += 50
+
+-- NOCLIP BUTTON
+local noclipBtn = Instance.new("TextButton")
+noclipBtn.Size = UDim2.fromOffset(frame.Size.X.Offset - padding*2, 40)
+noclipBtn.Position = UDim2.fromOffset(padding, y)
+noclipBtn.BackgroundColor3 = Color3.fromRGB(255,0,0)
+noclipBtn.TextColor3 = Color3.new(1,1,1)
+noclipBtn.Text = "Noclip OFF"
+noclipBtn.Parent = frame
+
+noclipBtn.MouseButton1Click:Connect(function()
+	noclipOn = not noclipOn
+	noclipBtn.Text = noclipOn and "Noclip ON" or "Noclip OFF"
+	noclipBtn.BackgroundColor3 = noclipOn and Color3.fromRGB(0,120,0) or Color3.fromRGB(255,0,0)
+end)
+
+-- MAIN LOOPS
+RunService.RenderStepped:Connect(function()
+	-- FLY
+	if flyEnabled and bv and root then
+		local camCFrame = workspace.CurrentCamera.CFrame
+		local dir = Vector3.new()
+		if keysDown.W then dir = dir + camCFrame.LookVector end
+		if keysDown.S then dir = dir - camCFrame.LookVector end
+		if keysDown.A then dir = dir - camCFrame.RightVector end
+		if keysDown.D then dir = dir + camCFrame.RightVector end
+		if keysDown.Space then dir = dir + Vector3.new(0,1,0) end
+		if keysDown.LeftShift then dir = dir - Vector3.new(0,1,0) end
+		if dir.Magnitude > 0 then dir = dir.Unit * flySpeed end
+		bv.Velocity = dir
+		local pos = root.Position
+		root.CFrame = CFrame.new(pos, pos + camCFrame.LookVector)
+	end
+
+	-- NOCLIP
+	local char = player.Character
+	if char then
+		for _, part in ipairs(char:GetDescendants()) do
+			if part:IsA("BasePart") then
+				part.CanCollide = not noclipOn
+			end
+		end
+	end
+end)
